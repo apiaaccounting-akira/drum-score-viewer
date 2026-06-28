@@ -179,6 +179,8 @@
     if (current && window._visual) setupPlayer(window._visual);
   };
   document.getElementById("click").onchange = () => {
+    stop();
+    synthControl = null;  // 作り直して drum 設定を確実に反映（空drumは無視されるため）
     if (current && window._visual) setupPlayer(window._visual);
   };
 
