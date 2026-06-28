@@ -180,14 +180,15 @@
     }
     const tempo = parseInt(document.getElementById("tempo").value, 10);
     const withClick = document.getElementById("click").checked;
-    if (!synthControl) {
-      synthControl = new ABCJS.synth.SynthController();
-      synthControl.load("#audio", cursorControl, {
-        displayPlay: true,
-        displayProgress: true,
-        displayLoop: true,
-      });
-    }
+    // setTune の再適用が不安定（選曲/テンポ/クリック変更が反映されない）ため毎回作り直す。
+    if (synthControl) { try { synthControl.pause(); } catch (e) {} }
+    document.getElementById("audio").innerHTML = "";  // 旧ウィジェットDOMを除去（重複防止）
+    synthControl = new ABCJS.synth.SynthController();
+    synthControl.load("#audio", cursorControl, {
+      displayPlay: true,
+      displayProgress: true,
+      displayLoop: true,
+    });
     await synthControl.setTune(visualObj, false, {
       qpm: tempo,
       drum: withClick ? "dddd 76 77 77 77 60 30 30 30" : "",
@@ -210,13 +211,15 @@
     if (synthControl) { try { synthControl.pause(); } catch (e) {} }
   }
 
+  let _tempoTimer = null;
   document.getElementById("tempo").oninput = (e) => {
     document.getElementById("tempoVal").textContent = e.target.value;
-    if (current && window._visual) setupPlayer(window._visual);
+    clearTimeout(_tempoTimer);
+    _tempoTimer = setTimeout(() => {
+      if (current && window._visual) setupPlayer(window._visual);
+    }, 250);
   };
   document.getElementById("click").onchange = () => {
-    stop();
-    synthControl = null;  // 作り直して drum 設定を確実に反映（空drumは無視されるため）
     if (current && window._visual) setupPlayer(window._visual);
   };
 
