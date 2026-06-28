@@ -154,8 +154,9 @@
     }
     await synthControl.setTune(visualObj, false, {
       qpm: tempo,
-      drum: withClick ? "dddd" : "",
-      drumIntro: withClick ? 1 : 0,
+      drum: withClick ? "dddd 76 77 77 77 60 30 30 30" : "",
+      drumBars: 1,
+      drumIntro: 0,
     });
   }
 
