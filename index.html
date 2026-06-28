@@ -140,12 +140,20 @@
     });
   }
 
+  function currentBpm() {
+    return parseInt(document.getElementById("tempo").value, 10);
+  }
+  // ABCの Q:1/4=NN をスライダー値に差し替える（再生テンポは Q: が決めるため）。
+  function abcWithTempo(abc, bpm) {
+    return abc.replace(/Q:\s*1\/4=\d+/, "Q:1/4=" + bpm);
+  }
+
   function render() {
     document.getElementById("title").textContent = current.title;
     const el = document.getElementById("score");
     const w = (el.clientWidth || 800);
     const narrow = window.matchMedia("(max-width: 640px)").matches;
-    const visualObj = ABCJS.renderAbc("score", current.abc, {
+    const visualObj = ABCJS.renderAbc("score", abcWithTempo(current.abc, currentBpm()), {
       staffwidth: Math.max(280, w - 20),
       wrap: {
         minSpacing: 1.8,
@@ -200,6 +208,12 @@
   function select(i) {
     stop();
     current = scores[i];
+    // 譜面の自然テンポ(Q:)をスライダーに反映してから描画する。
+    const qm = current.abc.match(/Q:\s*1\/4=(\d+)/);
+    if (qm) {
+      document.getElementById("tempo").value = qm[1];
+      document.getElementById("tempoVal").textContent = qm[1];
+    }
     const sel = document.getElementById("scoreSelect");
     if (sel) sel.value = String(i);
     const v = render();
@@ -216,7 +230,7 @@
     document.getElementById("tempoVal").textContent = e.target.value;
     clearTimeout(_tempoTimer);
     _tempoTimer = setTimeout(() => {
-      if (current && window._visual) setupPlayer(window._visual);
+      if (current) { stop(); window._visual = render(); setupPlayer(window._visual); }
     }, 250);
   };
   document.getElementById("click").onchange = () => {
