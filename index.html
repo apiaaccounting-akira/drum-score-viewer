@@ -106,6 +106,40 @@
     sel.onchange = (e) => select(parseInt(e.target.value, 10));
   }
 
+  // ゴーストノート描画: 生成器が埋めた "% GHOSTS v0=.. v1=.." を読み、該当符頭に括弧を描く。
+  // abcjsは括弧符頭をネイティブ描画できないため、描画後にSVGへ括弧テキストを足す。
+  function decorateGhosts() {
+    if (!current) return;
+    const m = current.abc.match(/%\s*GHOSTS\s+(.+)/);
+    if (!m) return;
+    const svg = document.querySelector("#score svg");
+    if (!svg) return;
+    const NS = "http://www.w3.org/2000/svg";
+    m[1].split(/\s+/).forEach((tok) => {
+      const mm = tok.match(/^v(\d+)=(.*)$/);
+      if (!mm || !mm[2]) return;
+      const v = mm[1];
+      mm[2].split(",").forEach((nStr) => {
+        if (!nStr) return;
+        const head = svg.querySelector(".abcjs-v" + v + ".abcjs-n" + nStr + " .abcjs-notehead");
+        if (!head) return;
+        const bb = head.getBBox();
+        const g = head.parentNode;
+        const mk = (x, txt) => {
+          const t = document.createElementNS(NS, "text");
+          t.setAttribute("x", x);
+          t.setAttribute("y", bb.y + bb.height * 0.82);
+          t.setAttribute("font-size", bb.height * 1.5);
+          t.setAttribute("fill", "#000");
+          t.textContent = txt;
+          return t;
+        };
+        g.appendChild(mk(bb.x - bb.width * 0.85, "("));
+        g.appendChild(mk(bb.x + bb.width * 0.95, ")"));
+      });
+    });
+  }
+
   function render() {
     document.getElementById("title").textContent = current.title;
     const el = document.getElementById("score");
@@ -118,7 +152,9 @@
         maxSpacing: 2.7,
         preferredMeasuresPerLine: narrow ? 2 : 4,
       },
+      add_classes: true,
     })[0];
+    decorateGhosts();
     return visualObj;
   }
 
