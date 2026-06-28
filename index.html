@@ -5,28 +5,47 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <title>ドラム譜ビューア（ライブ）</title>
 <script src="https://cdn.jsdelivr.net/npm/abcjs@6/dist/abcjs-basic-min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/abcjs@6/abcjs-audio.min.css" />
 <style>
-  body { font-family: "Yu Gothic UI","Meiryo",sans-serif; margin:0; display:flex; flex-wrap:wrap; }
+  body { font-family: "Yu Gothic UI","Meiryo",sans-serif; margin:0; }
+  #app { display:flex; flex-wrap:wrap; }
   #sidebar { width:240px; border-right:1px solid #ccc; padding:12px; box-sizing:border-box; }
-  #sidebar button { display:block; width:100%; text-align:left; margin:4px 0; padding:8px; cursor:pointer; }
-  #main { flex:1; min-width:280px; padding:16px; }
+  #sidebar h3 { margin:4px 0; }
+  #sidebar button { display:block; width:100%; text-align:left; margin:4px 0; padding:10px; cursor:pointer; font-size:14px; }
+  #main { flex:1; min-width:0; padding:16px; }
+  #picker { display:none; padding:10px; box-sizing:border-box; }
+  #picker select { width:100%; font-size:16px; padding:8px; }
   #controls { margin:12px 0; display:flex; gap:12px; align-items:center; flex-wrap:wrap; }
-  #score { background:#fff; }
+  #controls button { font-size:15px; padding:8px 14px; }
+  #controls label { font-size:14px; }
+  #score { background:#fff; overflow-x:auto; }
   #status { color:#888; font-size:13px; }
+  #hint { color:#a60; font-size:12px; margin:4px 0; }
+  @media (max-width: 640px) {
+    #sidebar { display:none; }
+    #picker { display:block; }
+    #main { padding:10px; }
+  }
+  .abcjs-inline-audio { border-radius:6px; }
+  .abcjs-cursor { stroke: #c00; }
+  .abcjs-highlight { fill: #c00; }
 </style>
 </head>
 <body>
-  <div id="sidebar"><h3>語彙</h3><div id="list"></div></div>
-  <div id="main">
-    <h2 id="title"></h2>
-    <div id="controls">
-      <button id="play">▶ 再生 / 停止</button>
-      <label>テンポ <input id="tempo" type="range" min="40" max="200" value="90" /> <span id="tempoVal">90</span> BPM</label>
-      <label><input id="click" type="checkbox" checked /> クリック</label>
+  <div id="picker"><select id="scoreSelect"></select></div>
+  <div id="app">
+    <div id="sidebar"><h3>語彙</h3><div id="list"></div></div>
+    <div id="main">
+      <h2 id="title"></h2>
+      <div id="controls">
+        <label>テンポ <input id="tempo" type="range" min="40" max="200" value="90" /> <span id="tempoVal">90</span> BPM</label>
+        <label><input id="click" type="checkbox" checked /> クリック</label>
+      </div>
+      <div id="audio"></div>
+      <div id="hint">♪ iPhoneで音が出ない時は、本体の<b>消音モード</b>をオフにしてください（Web Audioは消音モードで鳴りません）。</div>
+      <div id="status">読み込み中…</div>
+      <div id="score"></div>
     </div>
-    <div id="hint" style="color:#a60; font-size:12px; margin:4px 0;">♪ iPhoneで音が出ない時は、本体の<b>消音モード</b>をオフにしてください（Web Audioは消音モードで鳴りません）。</div>
-    <div id="status">読み込み中…</div>
-    <div id="score"></div>
   </div>
 <script>
   // 正本 = Supabase drums.scores（public.drum_scores_view 経由で匿名読み取り専用）。
@@ -37,7 +56,30 @@
 
   let scores = [];
   let current = null;
-  let synth = null;
+  let synthControl = null;
+
+  let _unmuted = false;
+  function unmuteIOS() {
+    if (_unmuted) return;
+    _unmuted = true;
+    // iOS消音スイッチ下でもWeb Audioを鳴らすため、無音HTML5音声をループ再生する。
+    try {
+      const tag = document.createElement("audio");
+      tag.setAttribute("playsinline", "");
+      tag.loop = true;
+      tag.volume = 0.001;
+      // 0.05秒の無音WAV（44byte WAVヘッダ＋無音）
+      tag.src = "data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=";
+      tag.style.display = "none";
+      document.body.appendChild(tag);
+      tag.play().catch(() => {});
+    } catch (e) {}
+    // ユーザージェスチャ内でAudioContextを起こす。
+    try {
+      const ctx = ABCJS.synth.activeAudioContext && ABCJS.synth.activeAudioContext();
+      if (ctx && ctx.state !== "running") ctx.resume().catch(() => {});
+    } catch (e) {}
+  }
 
   async function loadScores() {
     const url = SUPABASE_URL + "/rest/v1/drum_scores_view?select=id,title,abc&order=sort_order";
@@ -48,59 +90,105 @@
 
   function buildList() {
     const list = document.getElementById("list");
+    const sel = document.getElementById("scoreSelect");
     list.innerHTML = "";
+    sel.innerHTML = "";
     scores.forEach((s, i) => {
       const b = document.createElement("button");
       b.textContent = s.title;
       b.onclick = () => select(i);
       list.appendChild(b);
+      const o = document.createElement("option");
+      o.value = String(i);
+      o.textContent = s.title;
+      sel.appendChild(o);
     });
+    sel.onchange = (e) => select(parseInt(e.target.value, 10));
   }
 
   function render() {
     document.getElementById("title").textContent = current.title;
-    const visualObj = ABCJS.renderAbc("score", current.abc, { responsive: "resize" })[0];
+    const el = document.getElementById("score");
+    const w = (el.clientWidth || 800);
+    const narrow = window.matchMedia("(max-width: 640px)").matches;
+    const visualObj = ABCJS.renderAbc("score", current.abc, {
+      staffwidth: Math.max(280, w - 20),
+      wrap: {
+        minSpacing: 1.8,
+        maxSpacing: 2.7,
+        preferredMeasuresPerLine: narrow ? 2 : 4,
+      },
+    })[0];
     return visualObj;
   }
 
-  async function setupSynth(visualObj) {
-    if (!ABCJS.synth.supportsAudio()) { return null; }
+  const cursorControl = {
+    onStart: function () {},
+    onEvent: function (ev) {
+      document.querySelectorAll("#score .abcjs-highlight")
+        .forEach((el) => el.classList.remove("abcjs-highlight"));
+      if (ev && ev.elements) {
+        ev.elements.forEach((g) => g.forEach((el) => el.classList.add("abcjs-highlight")));
+      }
+    },
+    onFinished: function () {
+      document.querySelectorAll("#score .abcjs-highlight")
+        .forEach((el) => el.classList.remove("abcjs-highlight"));
+    },
+  };
+
+  async function setupPlayer(visualObj) {
+    if (!ABCJS.synth.supportsAudio()) {
+      document.getElementById("status").textContent = "このブラウザは音声再生に未対応です。";
+      return;
+    }
     const tempo = parseInt(document.getElementById("tempo").value, 10);
     const withClick = document.getElementById("click").checked;
-    const s = new ABCJS.synth.CreateSynth();
-    await s.init({
-      visualObj,
-      options: {
-        qpm: tempo,
-        drum: withClick ? "dddd" : "",
-        drumIntro: withClick ? 1 : 0,
-      },
+    if (!synthControl) {
+      synthControl = new ABCJS.synth.SynthController();
+      synthControl.load("#audio", cursorControl, {
+        displayPlay: true,
+        displayProgress: true,
+        displayLoop: true,
+      });
+    }
+    await synthControl.setTune(visualObj, false, {
+      qpm: tempo,
+      drum: withClick ? "dddd" : "",
+      drumIntro: withClick ? 1 : 0,
     });
-    await s.prime();
-    return s;
   }
 
   function select(i) {
     stop();
     current = scores[i];
+    const sel = document.getElementById("scoreSelect");
+    if (sel) sel.value = String(i);
     const v = render();
     window._visual = v;
+    setupPlayer(v);
   }
 
-  async function play() {
-    stop();
-    const v = window._visual || render();
-    synth = await setupSynth(v);
-    if (synth) synth.start();
+  function stop() {
+    if (synthControl) { try { synthControl.pause(); } catch (e) {} }
   }
-  function stop() { if (synth) { synth.stop(); synth = null; } }
 
-  document.getElementById("play").onclick = () => { if (synth) stop(); else play(); };
   document.getElementById("tempo").oninput = (e) => {
     document.getElementById("tempoVal").textContent = e.target.value;
-    stop(); if (current) render();
+    if (current && window._visual) setupPlayer(window._visual);
   };
-  document.getElementById("click").onchange = () => { stop(); };
+  document.getElementById("click").onchange = () => {
+    if (current && window._visual) setupPlayer(window._visual);
+  };
+
+  let _resizeTimer = null;
+  window.addEventListener("resize", () => {
+    clearTimeout(_resizeTimer);
+    _resizeTimer = setTimeout(() => { if (current) { stop(); window._visual = render(); setupPlayer(window._visual); } }, 200);
+  });
+
+  document.addEventListener("pointerdown", unmuteIOS, { once: true });
+  document.addEventListener("touchstart", unmuteIOS, { once: true });
 
   (async function init() {
     const statusEl = document.getElementById("status");
